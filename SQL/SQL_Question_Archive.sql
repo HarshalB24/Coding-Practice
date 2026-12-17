@@ -3624,3 +3624,111 @@ select customer_id , min(transaction_Date) as streak_start , max(transaction_Dat
 from grouped
 group by customer_id , grp 
 having count(*) >=3
+
+
+ALTERNATIVE APPROACH :
+
+with daily as (
+    select customer_id , to_Date(transaction_Date) as tx_date,
+    sum(amount) as daily_total
+    from transactions
+    group by to_date(transaction_Date) , customer_id
+),
+prev as (
+    select customer_id , tx_date,daily_total ,lag(tx_date)
+    over (partition by customer_id order by tx_Date) as 
+    prev_date from daily
+
+),
+flagged as (
+    select * , case when datediff(tx_Date,prev_date)=1 then 0 else 1 
+    end as gap_flag
+    from prev
+),
+streaks as (
+    select * , sum(gap_flag) over (partition by customer_id order by tx_date
+    rows between unbounded preceedings and current row) as streak
+    from flagged
+)
+SELECT customer_id,
+       MIN(txn_date) AS start_date,
+       MAX(txn_date) AS end_date,
+       COUNT(*) AS consecutive_days,
+       SUM(daily_amount) AS total_amount
+FROM streaks
+GROUP BY customer_id, streak_id
+HAVING COUNT(*) >= 3;
+
+
+FOR MONTHS just change the date to add_months and substract 
+WITH monthly AS (
+    SELECT customer_id,
+           TRUNC(transaction_date, 'MM') AS txn_month,
+           SUM(amount) AS monthly_amount
+    FROM transactions
+    GROUP BY customer_id, TRUNC(transaction_date, 'MM')
+),
+previous AS (
+    SELECT *,
+        LAG(txn_month) OVER (
+            PARTITION BY customer_id
+            ORDER BY txn_month
+        ) AS prev_month
+    FROM monthly
+),
+flagged AS (
+    SELECT *,
+        CASE
+            WHEN MONTHS_BETWEEN(txn_month, prev_month) = 1
+            THEN 0
+            ELSE 1
+        END AS gap_flag
+    FROM previous
+),
+streaks AS (
+    SELECT *,
+        SUM(gap_flag) OVER (
+            PARTITION BY customer_id
+            ORDER BY txn_month
+            ROWS BETWEEN UNBOUNDED PRECEDING
+            AND CURRENT ROW
+        ) AS streak_id
+    FROM flagged
+)
+SELECT customer_id,
+       MIN(txn_month) AS start_month,
+       MAX(txn_month) AS end_month,
+       COUNT(*) AS consecutive_months,
+       SUM(monthly_amount) AS total_amount
+FROM streaks
+GROUP BY customer_id, streak_id
+HAVING COUNT(*) >= 3;
+
+WITH monthly AS (
+    SELECT customer_id,
+           TRUNC(transaction_date, 'MM') AS txn_month,
+           SUM(amount) AS monthly_amount
+    FROM transactions
+    GROUP BY customer_id, TRUNC(transaction_date, 'MM')
+),
+ranked AS (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY customer_id
+            ORDER BY txn_month
+        ) AS rn
+    FROM monthly
+),
+grouped AS (
+    SELECT *,
+        ADD_MONTHS(txn_month, -CAST(rn AS INT)) AS grp
+    FROM ranked
+)
+SELECT customer_id,
+       MIN(txn_month) AS start_month,
+       MAX(txn_month) AS end_month,
+       COUNT(*) AS consecutive_months,
+       SUM(monthly_amount) AS total_amount
+FROM grouped
+GROUP BY customer_id, grp
+HAVING COUNT(*) >= 3;
