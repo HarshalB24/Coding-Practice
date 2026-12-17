@@ -3576,3 +3576,51 @@ SELECT t.rn,t.id,
         ORDER BY t2.rn DESC LIMIT 1) AS previous_non_null
 FROM numbered t ORDER BY t.rn;
 */
+
+
+Input: transactions
+transaction_id	customer_id	transaction_date	amount
+1	C101	2026-01-01	100
+2	C101	2026-01-02	200
+3	C101	2026-01-03	300
+4	C101	2026-01-05	400
+5	C101	2026-01-06	500
+6	C102	2026-01-01	200
+7	C102	2026-01-03	300
+8	C102	2026-01-04	400
+9	C102	2026-01-05	500
+10	C102	2026-01-06	600
+Find customers who made transactions on at least three consecutive calendar days. Return each qualifying continuous streak.
+
+Expected output:
+customer_id	start_date	end_date	consecutive_days	total_amount
+C101	2026-01-01	2026-01-03	3	600
+C102	2026-01-03	2026-01-06	4	1800
+Additional condition: A customer can have multiple transactions on the same date.
+
+steps to solve :
+1.aggregate at the daily grain level
+2.assign a row number
+3.generate the date - rn key
+4.group by customer * key & having filter
+
+Soln - 
+with daily as (
+    select customer_id ,transaction_Date,sum(amount) as daily_total from
+    transactions
+    group by customer_id , transaction_date 
+),
+ranked as (
+    select customer_id , daily_total ,transaction_Date,row_number() over (partition by customer_id
+    order by transaction_Date ) as rn
+    from daily
+),
+grouped as (
+    select * , date_sub(transaction_Date , cast(rn as int)) as grp 
+    from ranked
+)
+select customer_id , min(transaction_Date) as streak_start , max(transaction_Date) as streak_end
+,count(*) as consecutive_days,sum(daily_total) as total_amount
+from grouped
+group by customer_id , grp 
+having count(*) >=3
